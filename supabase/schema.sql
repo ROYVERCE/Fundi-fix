@@ -32,3 +32,32 @@ insert into public.fundis(full_name,trade,phone,district_id,area_id,starting_pri
 update public.fundi_applications set status='approved',reviewed_at=now(),reviewed_by=auth.uid() where id=application_id;end $$;
 create or replace function public.reject_fundi_application(application_id uuid) returns void language plpgsql security definer set search_path=public as $$ begin if not public.is_admin() then raise exception 'Not authorized';end if;update public.fundi_applications set status='rejected',reviewed_at=now(),reviewed_by=auth.uid() where id=application_id and status='pending';if not found then raise exception 'Pending application not found';end if;end $$;
 revoke all on function public.approve_fundi_application(uuid) from public,anon;revoke all on function public.reject_fundi_application(uuid) from public,anon;grant execute on function public.approve_fundi_application(uuid) to authenticated;grant execute on function public.reject_fundi_application(uuid) to authenticated;
+
+
+-- Customer quote requests are stored before the WhatsApp hand-off.
+create table if not exists public.quote_requests(
+ id uuid primary key default gen_random_uuid(),
+ fundi_id uuid not null references public.fundis(id) on delete cascade,
+ customer_name text not null,
+ company text,
+ customer_phone text not null,
+ job_description text not null,
+ locale text not null default 'sw' check(locale in ('sw','en')),
+ status text not null default 'new' check(status in ('new','contacted','closed')),
+ created_at timestamptz not null default now()
+);
+alter table public.quote_requests enable row level security;
+drop policy if exists "public create quote requests" on public.quote_requests;
+create policy "public create quote requests" on public.quote_requests for insert with check(true);
+drop policy if exists "admins read quote requests" on public.quote_requests;
+create policy "admins read quote requests" on public.quote_requests for select using(public.is_admin());
+drop policy if exists "admins update quote requests" on public.quote_requests;
+create policy "admins update quote requests" on public.quote_requests for update using(public.is_admin()) with check(public.is_admin());
+
+-- Explicit grants complement the RLS policies.
+grant usage on schema public to anon, authenticated;
+grant select on public.districts,public.areas,public.fundis to anon,authenticated;
+grant insert on public.fundi_applications,public.quote_requests to anon,authenticated;
+grant select,update on public.fundi_applications,public.quote_requests to authenticated;
+grant select on public.admins to authenticated;
+grant usage,select on all sequences in schema public to anon,authenticated;
